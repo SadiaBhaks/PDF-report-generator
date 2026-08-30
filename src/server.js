@@ -19,10 +19,28 @@ app.get("/health", (req, res) => {
   res.json({ status: "ok" });
 });
 
-// Stage 4: generate a report, store it, hand back a link
+// Stage 4 + 5: generate (or reuse today's) report, store it, hand back a link
 app.post("/reports", async (req, res) => {
   try {
     const db = getDb();
+    const force = req.body?.force === true;
+    const today = new Date().toISOString().slice(0, 10); // YYYY-MM-DD
+
+    if (!force) {
+      // Idempotency: same day, same effect. Don't generate twice.
+      const existing = db
+        .prepare(
+          "SELECT id, path, created_at FROM reports WHERE date(created_at) = date(?) ORDER BY id DESC LIMIT 1"
+        )
+        .get(today);
+
+      if (existing) {
+        return res.status(200).json({
+          id: existing.id,
+          file: `/reports/${existing.id}/file`,
+        });
+      }
+    }
 
     // The whole pipeline, right here in the request. No background job.
     const data = getReportData();
@@ -78,6 +96,21 @@ app.get("/reports/:id/file", (req, res) => {
   }
 
   res.sendFile(report.path);
+});
+
+// Stretch extra: list all generated reports
+app.get("/reports", (req, res) => {
+  const db = getDb();
+  const reports = db
+    .prepare("SELECT id, created_at FROM reports ORDER BY id DESC")
+    .all();
+  res.json(
+    reports.map((r) => ({
+      id: r.id,
+      created_at: r.created_at,
+      file: `/reports/${r.id}/file`,
+    }))
+  );
 });
 
 const PORT = process.env.PORT || 3000;
